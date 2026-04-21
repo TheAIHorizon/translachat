@@ -1,0 +1,10 @@
+fastapi==0.118.0
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+pydantic==2.10.5
+pydantic-settings==2.7.1
+websockets==14.1
+python-multipart==0.0.20
+sqlalchemy[asyncio]==2.0.37
+asyncpg==0.30.0
+argon2-cffi==23.1.0

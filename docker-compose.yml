@@ -1,0 +1,74 @@
+services:
+  sanctum-forge:
+    build: ./forge
+    image: sanctum-forge:latest
+    ports:
+      - "8200:8200"
+    environment:
+      - FORGE_LOG_LEVEL=INFO
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "1"
+
+  translachat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: translachat:latest
+    ports:
+      - "8400:8400"
+    environment:
+      - TRANSLACHAT_HOST=0.0.0.0
+      - TRANSLACHAT_PORT=8400
+      - TRANSLACHAT_LOG_LEVEL=INFO
+      # CORS covers: same-origin (static frontend served here), dev server, and your ngrok host.
+      - TRANSLACHAT_CORS_ORIGINS=${TRANSLACHAT_CORS_ORIGINS:-http://localhost:8400,http://localhost:5400,http://127.0.0.1:5400}
+      # Primary: ACH Sanctum Engine (reachable from the container as host.docker.internal)
+      - TRANSLACHAT_ENGINE_URL=http://host.docker.internal:8100
+      # Secondary: direct Ollama on the host
+      - TRANSLACHAT_OLLAMA_URL=http://host.docker.internal:11434
+      # Tertiary: OpenAI-compatible endpoint (CoyoteGPT / OpenWebUI)
+      - TRANSLACHAT_OPENAI_BASE_URL=${TRANSLACHAT_OPENAI_BASE_URL:-https://coyotegpt.ngrok.app/api}
+      - TRANSLACHAT_OPENAI_API_KEY=${TRANSLACHAT_OPENAI_API_KEY:-}
+      # Sanctum Forge (document conversion). Reachable via the compose network.
+      - TRANSLACHAT_FORGE_URL=http://sanctum-forge:8200
+      - TRANSLACHAT_DATABASE_URL=postgresql+psycopg://translachat:translachat@postgres:5432/translachat
+      - TRANSLACHAT_STATIC_DIR=/app/static
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1"
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    ports:
+      - "5450:5432"
+    environment:
+      - POSTGRES_USER=translachat
+      - POSTGRES_PASSWORD=translachat
+      - POSTGRES_DB=translachat
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U translachat -d translachat"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+volumes:
+  pgdata:
