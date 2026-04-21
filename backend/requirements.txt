@@ -8,3 +8,6 @@ python-multipart==0.0.20
 sqlalchemy[asyncio]==2.0.37
 asyncpg==0.30.0
 argon2-cffi==23.1.0
+
+# Sanctum Engine lives in its own repo now. TranslaChat talks to it via this client.
+sanctum-engine-client @ git+https://github.com/SanctumSuite/sanctum-engine.git@main#subdirectory=client
