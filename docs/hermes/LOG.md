@@ -49,3 +49,7 @@ pyproject config is what makes them collect as items.
   to a running backend. Not exercised here, per the offline constraint.
 - `REVIEW.md` (a full-stack review by a prior run, t_ea05d920) is still untracked
   on this branch; not touched by this task.
+
+## Task 3 — salvaged (owner's assistant)
+Task 3 timed out twice without committing. Salvaged state: 91 passed, 9 skipped (live only),
+7 xfailed, 0 failing (`cd backend && .venv/Scripts/python -m pytest tests/ -q`). Details in FOLLOW_UPS.md.

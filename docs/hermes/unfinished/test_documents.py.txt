@@ -1,0 +1,242 @@
+"""Unit tests for the document/block service (documents), backed by real SQLite.
+
+These mirror test_persistence: ``database._SessionFactory`` is patched to an
+in-memory SQLite engine so the real SQLAlchemy persistence path runs. They pin
+behaviour the review called out, most importantly the per-(block, target_lang)
+block-translation cache that lets ``translate_block`` short-circuit the model,
+plus the update/revert edit model, KeyError handling, and the export shape.
+
+Real model keys (translategemma-coyote / engine-translation) resolve in BY_KEY.
+"""
+import asyncio
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app import database
+from app.models.db import Base
+from app.services import documents
+from app.services.forge_client import ForgeImport
+from app.schemas.ws import Translation
+
+OPENAI_KEY = "translategemma-coyote"
+ENGINE_KEY = "engine-translation"
+
+
+async def _sqlite_engine():
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    return engine
+
+
+def _patch(monkeypatch):
+    """Install an in-memory SQLite session factory. Returns the engine to dispose."""
+    engine = asyncio.run(_sqlite_engine())
+    maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    monkeypatch.setattr(database, "_SessionFactory", maker)
+    return engine
+
+
+def _import(markdown="# Hi\n\nWorld.", blocks=None):
+    return ForgeImport(
+        markdown=markdown,
+        blocks=blocks or [
+            {"id": "b1", "order": 0, "kind": "heading", "text": "Hello", "level": 1},
+            {"id": "b2", "order": 1, "kind": "paragraph", "text": "A paragraph."},
+        ],
+        metadata={"source": "import"},
+        stats={"backend": "markdown", "bytes_in": 20},
+    )
+
+
+# ─── save / list / get / delete ────────────────────────────────
+
+def test_save_document_persists_blocks_and_get_returns_them(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown",
+                                            "u1", "Alice", _import())
+        assert doc["id"]  # a doc id is returned
+        assert doc["room_id"] == "rooma"
+
+        got = await documents.get_document(doc["id"])
+        assert {b["id"] for b in got["blocks"]} == {"b1", "b2"}
+        assert got["blocks"][0]["text"] == "Hello"
+        assert got["blocks"][0]["level"] == 1
+        # original_lang was detected from the first block's text.
+        assert got["original_lang"] in {"en", "es"}  # "Hello" -> en, not "unknown"
+
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_get_document_raises_keyerror_for_missing(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+        with pytest.raises(KeyError):
+            await documents.get_document("no-such-doc")
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_list_documents_returns_saved_docs(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+        listing = await documents.list_documents("rooma")
+        assert len(listing) == 1
+        assert listing[0]["id"]  # has an id
+        assert listing[0]["filename"] == "note.md"
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_delete_document_returns_bool_and_disappears(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+        assert await documents.delete_document(doc["id"]) is True
+        # gone -> a second delete reports False, and the listing is empty
+        assert await documents.delete_document(doc["id"]) is False
+        assert await documents.list_documents("rooma") == []
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+# ─── update / revert (edit model) ──────────────────────────────
+
+def test_update_block_sets_edit_fields_and_clears_translations(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        # Give the block a translation so we can prove update clears it.
+        _seed_translation(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+        got = await documents.get_document(doc["id"])
+        assert len(got["blocks"][0]["translations"]) == 1  # seeded one translation
+
+        updated = await documents.update_block(doc["id"], "b1", "Bonjour", "French", "u2")
+        assert updated["text"] == "Bonjour"
+        assert updated["auth_lang"] == "French"
+        assert updated["edited_by_uid"] == "u2"
+        assert updated["translations"] == {}  # cleared — stale rows dropped
+
+        # The stored block now carries the new text, and its translation map is empty.
+        got = await documents.get_document(doc["id"])
+        assert got["blocks"][0]["text"] == "Bonjour"
+        assert got["blocks"][0]["auth_lang"] == "French"
+        assert got["blocks"][0]["translations"] == {}
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_revert_block_restores_original_text_and_clears_editor(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+
+        # Edit away from the original text.
+        await documents.update_block(doc["id"], "b1", "Edited!", "French", "u2")
+        got = await documents.get_document(doc["id"])
+        assert got["blocks"][0]["text"] == "Edited!"
+
+        reverted = await documents.revert_block(doc["id"], "b1")
+        assert reverted["text"] == "Hello"          # back to the first-imported text
+        assert reverted["edited_by_uid"] is None     # editor cleaned up
+        assert reverted["translations"] == {}        # revert clears translations too
+
+        got = await documents.get_document(doc["id"])
+        assert got["blocks"][0]["text"] == "Hello"
+        assert got["blocks"][0]["translations"] == {}
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def _seed_translation(monkeypatch):
+    """Add one block translation so update/revert have something to clear."""
+    async def _fn(text, source, target, model):
+        return Translation(model_key=OPENAI_KEY, model_label="M",
+                           text="seeded", target_lang=target, latency_ms=1)
+
+    monkeypatch.setattr(documents, "translate_one", _fn)
+    asyncio.run(documents.translate_block("r", "b1", "Spanish", OPENAI_KEY))
+
+
+# ─── translate_block (cache) ───────────────────────────────────
+
+def test_translate_block_persists_result_and_returns(monkeypatch):
+    async def _fn(text, source, target, model):
+        return Translation(model_key=model, model_label="M",
+                           text=f"MOCK:{text}", target_lang=target, latency_ms=42)
+
+    async def _go():
+        monkeypatch.setattr(documents, "translate_one", _fn)
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+
+        res = asyncio.run(documents.translate_block(doc["id"], "b1", "Spanish", OPENAI_KEY))
+        assert res["text"] == "MOCK:Hello"
+        assert res["target_lang"] == "Spanish"
+        assert res["model_key"] == OPENAI_KEY
+        assert res["latency_ms"] == 42
+
+        # The row is persisted: a re-read of the block shows the translation.
+        got = await documents.get_document(doc["id"])
+        assert set(got["blocks"][0]["translations"]) == {"Spanish"}
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_translate_block_returns_cached_without_calling_model_again(monkeypatch):
+    """The per-(block, target_lang) cache means a second translate returns the
+    stored row without calling the model a second time."""
+    calls = {"n": 0}
+
+    async def _fn(text, source, target, model):
+        calls["n"] += 1
+        return Translation(model_key=model, model_label="M",
+                           text=f"V{calls['n']}", target_lang=target, latency_ms=1)
+
+    async def _go():
+        monkeypatch.setattr(documents, "translate_one", _fn)
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+
+        first = asyncio.run(documents.translate_block(doc["id"], "b1", "Spanish", OPENAI_KEY))
+        second = asyncio.run(documents.translate_block(doc["id"], "b1", "Spanish", OPENAI_KEY))
+
+        assert calls["n"] == 1  # cached on the second call
+        assert first["text"] == "V1"
+        assert second["text"] == "V1"  # identical cached text
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_translate_block_unknown_model_key_raises_valueerror(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        doc = await documents.save_document("rooma", "note.md", "text/markdown", "u1", "A", _import())
+        with pytest.raises(ValueError):
+            await documents.translate_block(doc["id"], "b1", "Spanish", "not-a-real-model")
+        await engine.dispose()
+
+    asyncio.run(_go())
+
+
+def test_translate_block_unknown_doc_raises_keyerror(monkeypatch):
+    async def _go():
+        engine = _patch(monkeypatch)
+        with pytest.raises(KeyError):
+            await documents.translate_block("no-doc", "b1", "Spanish", OPENAI_KEY)
+        await engine.dispose()
+
+    asyncio.run(_go())
