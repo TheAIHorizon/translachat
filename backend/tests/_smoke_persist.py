@@ -7,7 +7,13 @@
 5. Simulate restart by calling /api/rooms/{code} — should still say persistent=True.
 6. Rejoin WS with a FRESH token (via /unlock), expect a `history` event with 2 messages.
 7. Delete room; verify info flips back to persistent=False.
+
+Runs against a live backend; marked ``live`` so pytest skips it offline and
+runs it when TRANSLACHAT_LIVE_URL is set (see backend/tests/conftest.py).
 """
+import pytest
+
+pytestmark = pytest.mark.live
 import asyncio
 import json
 import sys

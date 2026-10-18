@@ -1,4 +1,13 @@
-"""Smoke: single container at :8400, translations via local Ollama only."""
+"""Smoke: single container at :8400, translations via local Ollama only.
+
+Runs as a standalone script (``.venv/Scripts/python.exe tests/_smoke_local.py``)
+against a live backend, and is collected by pytest as a ``live``-marked test
+suite (see backend/pyproject.toml + backend/tests/conftest.py), skipped unless
+TRANSLACHAT_LIVE_URL is set.
+"""
+import pytest
+
+pytestmark = pytest.mark.live
 import asyncio
 import json
 import sys

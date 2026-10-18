@@ -2,7 +2,13 @@
 proxies the WS to backend 8400. Two clients exchange translated messages.
 
 Requires both backend (8400) and Vite dev server (5400) running.
+
+Collected by pytest as a ``live``-marked suite (see backend/tests/conftest.py);
+skipped offline unless TRANSLACHAT_LIVE_URL is set.
 """
+import pytest
+
+pytestmark = pytest.mark.live
 import asyncio
 import json
 import sys

@@ -2,7 +2,13 @@
 
 Run with the backend already up on port 8400:
   .venv/Scripts/python.exe tests/_smoke_ws.py
+
+Collected by pytest as a ``live``-marked suite (see backend/tests/conftest.py);
+skipped offline unless TRANSLACHAT_LIVE_URL is set.
 """
+import pytest
+
+pytestmark = pytest.mark.live
 import asyncio
 import json
 import sys

@@ -1,7 +1,13 @@
 """Manual smoke test — not run by pytest (leading underscore).
 
-Run with:  .venv/Scripts/python.exe tests/_smoke_translate.py
+Run with the backend already up (``.venv/Scripts/python.exe
+tests/_smoke_translate.py``). Collected by pytest as a ``live``-marked suite
+(see backend/tests/conftest.py) and skipped offline unless
+TRANSLACHAT_LIVE_URL is set.
 """
+import pytest
+
+pytestmark = pytest.mark.live
 import asyncio
 import os
 import sys

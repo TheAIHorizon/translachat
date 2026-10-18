@@ -1,0 +1,11 @@
+[tool.pytest.ini_options]
+# By default pytest only auto-collects files matching test_*.py / *_test.py
+# AND functions named test_*. The _smoke_*.py suites use `main`/`client`/
+# `run_member` as their entry points (they run as standalone scripts too), so
+# we add python_functions to collect them. They are tagged with the ``live``
+# marker (see backend/tests/conftest.py) and skipped offline.
+python_files = ["test_*.py", "_smoke_*.py"]
+python_functions = ["test_*", "main", "client", "run_member"]
+markers = [
+    "live: tests that exercise the full stack against a live backend (Postgres + Sanctum Engine). Skipped offline unless the TRANSLACHAT_LIVE_URL environment variable is set.",
+]
