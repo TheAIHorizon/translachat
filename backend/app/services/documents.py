@@ -175,7 +175,7 @@ async def update_block(
 
     Returns a dict describing the updated block (with empty translations map).
     """
-    from datetime import datetime as _dt
+    from datetime import datetime as _dt, timezone
     async with session_factory()() as session:
         async with session.begin():
             block = await session.get(BlockRow, block_id)
@@ -184,7 +184,9 @@ async def update_block(
             block.text = new_text
             block.auth_lang = auth_lang
             block.edited_by_uid = editor_uid
-            block.edited_at = _dt.utcnow()
+            # `datetime.now(timezone.utc)` is tz-aware; `_dt.utcnow()` returns a
+            # naive datetime and is deprecated in Python 3.12+.
+            block.edited_at = _dt.now(timezone.utc)
 
             # Translations are now stale — drop them. Callers will re-translate on demand.
             from sqlalchemy import delete as sa_delete

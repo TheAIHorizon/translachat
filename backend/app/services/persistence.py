@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -104,7 +104,12 @@ async def clear_messages(code: str) -> int:
             if room is None:
                 return 0
             result = await session.execute(sa_delete(MessageRow).where(MessageRow.room_id == code))
-            await session.execute(update(RoomRow).where(RoomRow.id == code).values(cleared_at=datetime.utcnow()))
+            # Use tz-aware `now(timezone.utc)` — `utcnow()` is deprecated in 3.12+
+            # and returns a naive datetime, which trips linters and can corrupt
+            # tz-aware storage in newer drivers.
+            await session.execute(
+                update(RoomRow).where(RoomRow.id == code).values(cleared_at=datetime.now(timezone.utc))
+            )
             return int(result.rowcount or 0)
 
 
@@ -257,7 +262,10 @@ async def export_json(code: str) -> str:
     msgs = await load_history(code, limit=10_000)
     payload = {
         "room": code.lower(),
-        "exported_at": datetime.utcnow().isoformat() + "Z",
+        # `datetime.now(timezone.utc)` is tz-aware (3.12+); `utcnow()` returns a
+        # naive datetime and is deprecated. `.replace("+00:00", "Z")` keeps the
+        # existing "Z" UTC suffix in the export contract.
+        "exported_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "messages": [m.model_dump() for m in msgs],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)

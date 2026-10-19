@@ -244,3 +244,31 @@ def test_export_json_is_valid_room_payload(monkeypatch):
     import asyncio
 
     asyncio.run(_go())
+
+
+def test_export_json_exports_tz_aware_timestamp(monkeypatch):
+    """`export_json` stamps `exported_at` with `datetime.now(timezone.utc)`
+    (tz-aware ISO-8601). This replaces the naive `datetime.utcnow()`, which
+    is deprecated in 3.12+; the naive form parses back with tzinfo == None,
+    so asserting a tz-aware parse distinguishes the two.
+    """
+    from datetime import datetime
+
+    async def _go():
+        engine = await _patch_sqlite(monkeypatch)
+        await persistence.set_room_persistent("abc", PASS)
+        await persistence.save_message(_msg("abc", "hello world"))
+        import json as _json
+
+        payload = _json.loads(await persistence.export_json("abc"))
+        exported_at = payload["exported_at"]
+        assert "exported_at" in payload
+        # tz-aware parse: utcnow() is naive (tzinfo is None) -> fails the assert
+        parsed = datetime.fromisoformat(exported_at)
+        assert parsed.tzinfo is not None
+
+        await engine.dispose()
+
+    import asyncio
+
+    asyncio.run(_go())

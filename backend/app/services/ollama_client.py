@@ -76,6 +76,6 @@ async def translate(
     return content, latency_ms
 
 
-def _strip_thinking(text: str) -> str:
-    import re
-    return re.sub(r"<think>.*?</think>\s*", "", text, flags=re.DOTALL).strip()
+# clean_translation() (text_clean.py) already strips the
+# <think>...</think> block via its _THINK pattern, so this
+# module-level helper is redundant and has been removed.

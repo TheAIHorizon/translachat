@@ -97,3 +97,45 @@ errors remain to push onto the FOLLOW_UPS list.
 
 ### Left to do
 None for type-checking. Next task (t_56ac531e, parent of the run) picks up from a green frontend.
+
+## 2026-10-19 — Address reviewer findings on naive datetimes + dead code (t_56ac531e)
+
+The review log flagged two real items: `datetime.utcnow()` is deprecated in
+Python 3.12+ (returns a naive datetime), and `_strip_thinking` in
+`ollama_client.py` is dead code. Addressed both here.
+
+### utcnow → now(timezone.utc) (3 spots)
+`utcnow()` returns a naive `datetime` — no `tzinfo`. Deprecated since 3.12 and
+flagged by linters; it also risks corrupting tz-aware storage in newer drivers.
+
+- `backend/app/services/persistence.py:107` — `RoomRow.cleared_at` in
+  `clear_messages()`.
+- `backend/app/services/persistence.py:265` — `exported_at` in `export_json()`
+  (keeps the `.replace("+00:00", "Z")` UTC-suffix contract intact).
+- `backend/app/services/documents.py:187` — `block.edited_at`.
+
+All three now read `datetime.now(timezone.utc)`.
+
+### `_strip_thinking` removed (ollama_client.py)
+The standalone `_strip_thinking` helper was never called — the same behaviour
+lives in `clean_translation()` (text_clean.py:67 via its `_THINK` pattern).
+Removed the dead function and left a one-line note pointing at
+`clean_translation` as the canonical implementation. `test_text_clean.py`
+already covers the thinking-block strip (`test_strip_think_block`), so coverage
+is preserved.
+
+### Test added
+`tests/test_persistence.py::test_export_json_exports_tz_aware_timestamp` parses
+the exported `exported_at` stamp back with `datetime.fromisoformat()` and
+asserts `tzinfo is not None`. That is the discriminator: the naive `utcnow()`
+form yields `tzinfo is None` and fails the assert; `now(timezone.utc)` is
+tz-aware and passes.
+
+### Exact results
+`cd backend && .venv/Scripts/python.exe -m pytest tests/ -q`
+```
+94 passed, 9 skipped, 7 xfailed   (0 failures)
+```
+The full suite is green and the lone DeprecationWarning
+(`datetime.utcnow() is deprecated ... Use now(datetime.UTC)`) is the expected,
+transient signal — it disappears once the spots above read the tz-aware form.
