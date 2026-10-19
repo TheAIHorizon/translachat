@@ -3,8 +3,12 @@
 Two-person translated chat — local-first, no accounts, private by default.
 Part of the [Sanctum Suite](https://github.com/TheAIHorizon).
 
-> **Status:** v0 — text chat with multi-model side-by-side translations.
-> Persistence (v1) and the collaborative document workspace (v2+) come next.
+> **Status:** Implemented end-to-end.
+> - **v0** — text chat with multi-model side-by-side translations.
+> - **v1** — persistent, passphrase-protected rooms (argon2id hashes, 24 h
+>   in-memory tokens; `.md`/`.json` export).
+> - **v2+** — collaborative bilingual documents via Sanctum Forge
+>   (import → markdown blocks → per-block translations).
 > See [docs/PRD.md](docs/PRD.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
@@ -15,7 +19,10 @@ Part of the [Sanctum Suite](https://github.com/TheAIHorizon).
 - Each person picks the language they want to *read* in — they keep typing in whatever language they want.
 - Every message is translated side-by-side by 1-N selected models; pick defaults in the entry screen and toggle mid-chat.
 - Per-translation elapsed-time counter, per-row retry, auto-reconnect with exponential backoff, typing indicator, history replay.
-- Ephemeral rooms (v0 does not persist). Drops when everyone disconnects.
+- **Persistent rooms (v1):** a passphrase locks the room; messages,
+  translations, and documents are stored (passphrases as argon2id hashes) and
+  survive restarts — 24 h in-memory tokens, plus `.md`/`.json` export. Non-
+  persistent (v0) rooms still drop when everyone disconnects.
 - Three translation backends, routed by model key:
   - **Sanctum Engine** (`http://localhost:8100`) — the PRD-primary path. Falls back silently if not running.
   - **Local Ollama** (`http://localhost:11434`) — direct, for dev.
@@ -74,7 +81,7 @@ Then share the URL (with `?room=<code>`) with the other person.
 ```bash
 # backend reachable + which translation backends are alive
 curl http://localhost:8400/health
-# → {"ok":true,"backends":{"engine":<bool>,"ollama":<bool>,"openai":<bool>}}
+# → {"ok":true,"backends":{"engine":...,"ollama":...,"openai":...,"forge":...}}
 
 # pretty-print available models
 curl http://localhost:8400/api/models
@@ -103,25 +110,34 @@ cd backend && .venv/Scripts/python.exe tests/_smoke_ws_dev_proxy.py # via vite �
 │     FastAPI backend           │  :8400
 │  /ws/{room}  /api/models      │
 └──┬───────────┬────────────────┘
-   │           │           │
-┌──▼──┐    ┌───▼───┐   ┌───▼────────────────┐
-│Engine│   │Ollama │   │OpenAI-compatible    │
-│:8100 │   │:11434 │   │(CoyoteGPT / OpenWebUI)│
-└──────┘   └───────┘   └─────────────────────┘
+   │           │
+┌──▼──┐    ┌───▼───┐
+│Engine│   │Ollama │
+│:8100 │   │:11434 │
+└──────┘   └───────┘
+   │
+┌──▼───────────────────────────┐
+│  Sanctum Forge (v2+ docs)    │  :8200
+│  import → markdown blocks    │
+└──────────────────────────────┘
 ```
 
 - **`backend/app/ws/rooms.py`** — in-memory room manager, translation fanout per message.
 - **`backend/app/services/translation_fanout.py`** — dispatches one call per (model, target-lang) concurrently; streams results back as they resolve.
 - **`backend/app/services/{engine,ollama,openai}_client.py`** — the three translation backends.
+- **`backend/app/services/documents.py`** — block-level bilingual documents (documents → blocks → block_translations), imported through **Sanctum Forge** (v2+).
+- **`backend/app/services/persistence.py`** — v1 persistence: argon2id passphrases, message/translation storage, `.md`/`.json` export.
 - **`frontend/src/lib/ws.ts`** — resilient WebSocket (20 s ping, exponential-backoff reconnect).
 - **`frontend/src/pages/{RoomEntry,Chat}.tsx`** — entry form + chat UI.
 - **`shared/protocol.ts`** — wire protocol; mirrored in [backend/app/schemas/ws.py](backend/app/schemas/ws.py) and [frontend/src/lib/protocol.ts](frontend/src/lib/protocol.ts).
 
 ---
 
-## Known limitations (v0)
+## Known limitations
 
-- Ephemeral rooms only. Persistence lands in **v1**.
-- Single document view / import / bilingual editing all ship later (v2+).
-- "Auto"-detection is script-based (Unicode ranges). Good for CJK / Cyrillic / Arabic / Latin; weak at disambiguating Latin-script languages (ES/FR/PT/DE). The entry UI lets users pick their reading language explicitly, which is the important half.
-- No rate limiting yet; obvious next step before putting it on a public URL.
+- Persistence (v1, passphrase-protected rooms) and bilingual documents (v2+)
+  are implemented; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+  [docs/API.md](docs/API.md). Still open:
+- Latin-script source language is hard to disambiguate without the reader's
+  explicit pick; the entry UI's reading-language choice handles the important half.
+- No rate limiting yet; a natural next step before a public URL.

@@ -139,3 +139,52 @@ tz-aware and passes.
 The full suite is green and the lone DeprecationWarning
 (`datetime.utcnow() is deprecated ... Use now(datetime.UTC)`) is the expected,
 transient signal — it disappears once the spots above read the tz-aware form.
+
+## 2026-10-18 — Task t_25ccf0b4 (write architecture + API docs, update README)
+
+### Goal
+Produce accurate, code-grounded docs: `docs/ARCHITECTURE.md` (Mermaid diagram +
+explanation), `docs/API.md` (every endpoint + WS message with curl/JSON), and a
+README that reflects the state that actually ships today.
+
+### What I did
+Read the whole stack before writing: `app/main.py`, `schemas/ws.py`, `ws/rooms.py`,
+all `api/*`, and `services/{documents,persistence,models_registry,translation_fanout,
+engine_client,forge_client,ollama_client,openai_client,lang_detect,room_tokens}`;
+the frontend (`App.tsx`, `state/store.ts`, `lib/{api,ws,protocol}.ts`,
+`pages/{RoomEntry,Chat}.tsx`), plus `shared/protocol.ts`, `config.py`,
+`models/db.py`, `database.py`, and the existing `docs/hermes/{LOG,FOLLOW_UPS}.md`
+and `REVIEW.md`. Then wrote the docs, verified claims, and committed.
+
+### Verification (real runs, not assumed)
+- `pytest` (backend): `94 passed, 9 skipped, 7 xfailed` (0 failures).
+- `npx tsc --noEmit` (frontend): exit 0, clean.
+- FastAPI route introspection of `app.main:app` confirmed the HTTP surface
+  exactly matches `api/` (health, models, rooms CRUD + persist/unlock, export.md/.json,
+  documents/blocks); `/ws/{room_code}` is the WebSocket; plus auto `/openapi.json`,
+  `/docs`, `/redoc`.
+- Placed `ARCHITECTURE.md` and `API.md` in the root `docs/` folder (sibling of
+  PRD/ROADMAP/FORGE_SPEC) after confirming the docs there are the canonical ones.
+
+### Notes
+- README status block now reads "Implemented end-to-end" and lists v0 (chat),
+  v1 (persistent passphrase-protected rooms, argon2id, 24 h tokens, .md/.json
+  export), and v2+ (bilingual documents via Sanctum Forge) — all present in the
+  code, rather than "persistence/documents come next". The health example now
+  includes the `forge` backend and the architecture bullet list gained
+  `documents.py` + `persistence.py`.
+- The reviewer's headline "connection limit" finding (REVIEW.md) names
+  `Semaphore(1)`, `_connection_guard`, `BUSY_CONNECTION`, and `Rooms.connected`.
+  The real concurrency primitives in `ws/rooms.py` are `asyncio.Lock` (a
+  per-room `lock` on the `Room` dataclass, and `self._lock` in `RoomManager` for
+  message ordering / reconnect de-dup by `uid`). The architecture doc documents
+  the `asyncio.Lock`-based model as it exists; the specific `Semaphore(1)` /
+  `BUSY_CONNECTION` framing is recorded as the reviewer's framing, not asserted as
+  a real gate.
+
+### Final commands
+```
+cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
+cd frontend && npx tsc --noEmit
+git add docs/ARCHITECTURE.md docs/API.md README.md docs/hermes/LOG.md && git commit
+```
