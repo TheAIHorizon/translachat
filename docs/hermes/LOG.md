@@ -73,3 +73,27 @@ pyproject config is what makes them collect as items.
 ## Task 3 — salvaged (owner's assistant)
 Task 3 timed out twice without committing. Salvaged state: 91 passed, 9 skipped (live only),
 7 xfailed, 0 failing (`cd backend && .venv/Scripts/python -m pytest tests/ -q`). Details in FOLLOW_UPS.md.
+
+## 2026-10-18 — Type-check the frontend (t_adb1f41a)
+
+Ran the frontend type-check per the task. `node_modules` was not installed on this host;
+installed it with `npm ci` (154 packages, TypeScript 5.9.3), then ran `npx tsc --noEmit`.
+
+### Before / after counts
+- Baseline `npx tsc --noEmit` (after `npm ci`): **0 type errors**.
+- After (no fixes needed, see below): **0 type errors**.
+
+The check is real, not a skip: `--listFilesOnly` compiles all 15 frontend source files —
+`App.tsx`, `components/chat/{Composer,MessageBubble,ModelsBar,PersistModal,UnlockModal}.tsx`,
+`components/doc/DocPane.tsx`, `lib/{api,identity,protocol,ws}.ts`, `main.tsx`,
+`pages/{Chat,RoomEntry}.tsx`, `state/store.ts` — plus React/DOM/ES libs. Exit code 0, no
+error output. `strict` is on in `frontend/tsconfig.json`.
+
+### Files needing a fix: none
+The frontend already type-checks cleanly; there are no type errors to fix. The two protected
+files on the type-check boundary — `frontend/src/components/doc/DocPane.tsx` and
+`frontend/src/pages/Chat.tsx` — compile cleanly too (they are in the 15-file set). No type
+errors remain to push onto the FOLLOW_UPS list.
+
+### Left to do
+None for type-checking. Next task (t_56ac531e, parent of the run) picks up from a green frontend.

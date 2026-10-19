@@ -14,3 +14,8 @@ Marked xfail (7):
 
 Set aside (all 10 tests failed, mostly event-loop/async setup errors):
 - docs/hermes/unfinished/test_documents.py.txt (was backend/tests/test_documents.py)
+
+## From task 5 (frontend type-check, t_adb1f41a) — 2026-10-18
+Frontend type-checks cleanly: `npm ci` + `npx tsc --noEmit` = **0 type errors** across all 15
+`frontend/src` files. Nothing to fix. The protected boundary files `frontend/src/components/doc/
+DocPane.tsx` and `frontend/src/pages/Chat.tsx` compile cleanly too. No type follow-ups pending.
