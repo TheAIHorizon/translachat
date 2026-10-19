@@ -187,4 +187,26 @@ and `REVIEW.md`. Then wrote the docs, verified claims, and committed.
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 cd frontend && npx tsc --noEmit
 git add docs/ARCHITECTURE.md docs/API.md README.md docs/hermes/LOG.md && git commit
+
+## 2026-10-19 — Final report, task t_95d769b8 (t_25ccf0b4)
+
+Closing task of the run. Ran both gates fresh and wrote `docs/hermes/SUMMARY.md`.
+Results: backend `pytest tests/ -q` = **94 passed, 9 skipped, 7 xfailed, 0
+failures** (3.06 s); frontend `npx tsc --noEmit` = **exit 0, 0 type errors**.
+
+Code-grounded verification per the task's rule:
+- `REVIEW.md`'s headline "connection limit" (`Semaphore(1)`,
+  `_connection_guard`, `BUSY_CONNECTION`, `Rooms.connected`) is a reviewer
+  framing, not a bug. `Semaphore`/`BUSY_CONNECTION`/`_connection_guard` tokens
+  don't exist; the real primitives are `asyncio.Lock` at
+  `backend/app/ws/rooms.py:48` (`lock: asyncio.Lock`) and `:60`
+  (`self._lock = asyncio.Lock()`).
+- `datetime.utcnow()` fully resolved: no live calls, only comments. The three
+  spots (`persistence.py:107`, `persistence.py:265`, `documents.py:187`) read
+  `datetime.now(timezone.utc)`.
+- `_strip_thinking` removed (dead code) in `f86e0fe`; grep finds no remaining
+  references.
+
+Reviewed `docs/PRD.md` for the report's scope framing. Committed SUMMARY.md + a
+LOG entry.
 ```
