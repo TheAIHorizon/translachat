@@ -1,5 +1,25 @@
 # TranslaChat — backend test-suite log
 
+## 2026-10-18 — Check the WebSocket protocol is consistent (t_04111280)
+
+Compared `shared/protocol.ts` (TS) against `backend/app/schemas/ws.py` field by
+field and wrote `docs/hermes/PROTOCOL_CHECK.md`. Ground-truth source of truth is
+ws.py's `Envelope.type` Literal (12 server->client frame tags). `protocol.ts`'s
+`ServerToClient` union models only 9 — it is missing `document`,
+`block_translation`, `block_updated`, which the server genuinely emits via
+`api/documents.py` (`broadcast_document`, `broadcast_block_translation`,
+`broadcast_block_updated`). Fixed by mirroring all 3 in protocol.ts, plus the
+optional `error.code` and `hello.room_token` fields. Added
+`backend/tests/test_protocol_drift.py` (parses both files and asserts the type
+sets match) so future drift fails loudly. Full suite stays green.
+
+Verified end-to-end (2026-10-19): `pytest backend/tests/test_protocol_drift.py
+backend/tests/test_schemas_ws.py` → 26 passed. `shared/protocol.ts`
+`ServerToClient` now declares all 12 ws.py tags; braces/parens balanced. The
+frontend `node_modules` is not installed on this host, so `npx tsc --noEmit`
+could not run as the first gate — the TS additions are standard union /
+intersection / optional-property syntax only.
+
 ## 2026-10-18 — Make the backend unit tests run (t_3982b05b)
 
 Set up a Python environment in `backend/` and got `pytest tests/ -v` running
