@@ -16,6 +16,7 @@ from .api import rooms as rooms_api
 from .config import settings
 from .database import init_db
 from .ws.rooms import handle_connection
+from .ws.yjs_proxy import proxy as yjs_proxy
 
 logging.basicConfig(
     level=settings.log_level,
@@ -51,6 +52,11 @@ async def _startup() -> None:
 @app.websocket("/ws/{room_code}")
 async def ws_room(ws: WebSocket, room_code: str) -> None:
     await handle_connection(ws, room_code)
+
+
+@app.websocket("/yjs/{path:path}")
+async def ws_yjs(ws: WebSocket, path: str) -> None:
+    await yjs_proxy(ws, path)
 
 
 @app.get("/api/info")

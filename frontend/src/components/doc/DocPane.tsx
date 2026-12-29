@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
+import * as Y from "yjs";
+import type { Awareness } from "y-protocols/awareness";
 import type { DocBlock, ModelSpec } from "../../lib/protocol";
 import { deleteDocument, fetchDocument, revertBlock, translateBlock, updateBlock } from "../../lib/api";
 import { useRoom } from "../../state/store";
-import { getOrCreateUid } from "../../lib/identity";
+import { getName, getOrCreateUid } from "../../lib/identity";
+import { colorFromUid, openDocProvider, type DocProvider } from "../../lib/yjs";
+import MonacoBlockEditor from "./MonacoBlockEditor";
 
 interface Props {
   roomCode: string;
@@ -62,6 +66,36 @@ export default function DocPane({ roomCode, readingLang, models, selectedKeys, r
   };
 
   const myUid = useMemo(() => getOrCreateUid(), []);
+  const myName = useMemo(() => getName() || "Anon", []);
+  const myColor = useMemo(() => colorFromUid(myUid), [myUid]);
+
+  // Yjs provider lifecycle — one Y.Doc per (room, docId). Seeded with the
+  // current server-side block texts the first time we connect.
+  const providerRef = useRef<DocProvider | null>(null);
+  const [providerReady, setProviderReady] = useState(false);
+  useEffect(() => {
+    if (!docId || !doc) {
+      setProviderReady(false);
+      return;
+    }
+    const seeds = doc.blocks.map((b) => ({
+      id: b.id,
+      text: b.text,
+      auth_lang: b.auth_lang ?? null,
+    }));
+    const prov = openDocProvider(roomCode, docId, seeds, {
+      user: { uid: myUid, name: myName, color: myColor },
+    });
+    providerRef.current = prov;
+    setProviderReady(true);
+    return () => {
+      prov.destroy();
+      if (providerRef.current === prov) providerRef.current = null;
+      setProviderReady(false);
+    };
+    // Doc may be refetched; only re-open when the doc id changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId]);
 
   const onSaveBlock = async (blockId: string, nextText: string) => {
     if (!docId) return;
@@ -70,6 +104,15 @@ export default function DocPane({ roomCode, readingLang, models, selectedKeys, r
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  /** Called by Monaco after edits have been idle for ~1.5s — mirror to Postgres. */
+  const onSaveYText = async (blockId: string, yText: Y.Text) => {
+    const next = yText.toString();
+    // Skip if nothing changed vs. last known server value.
+    const current = doc?.blocks.find((b) => b.id === blockId)?.text ?? "";
+    if (next === current) return;
+    await onSaveBlock(blockId, next);
   };
 
   const onRevertBlock = async (blockId: string) => {
@@ -136,9 +179,11 @@ export default function DocPane({ roomCode, readingLang, models, selectedKeys, r
                 mode={mode}
                 readingLang={readingLang}
                 translatorKey={translatorKey}
+                yText={providerReady ? providerRef.current?.blockTexts.get(b.id) ?? null : null}
+                awareness={providerReady ? providerRef.current?.provider.awareness ?? null : null}
                 onTranslate={() => onTranslateBlock(b.id)}
-                onSave={(text) => onSaveBlock(b.id, text)}
                 onRevert={() => onRevertBlock(b.id)}
+                onYTextSaveDebounced={(y) => void onSaveYText(b.id, y)}
               />
             ))}
           </div>
@@ -202,37 +247,23 @@ function BlockView({
   mode,
   readingLang,
   translatorKey,
+  yText,
+  awareness,
   onTranslate,
-  onSave,
   onRevert,
+  onYTextSaveDebounced,
 }: {
   block: DocBlock;
   mode: "original" | "reading";
   readingLang: string;
   translatorKey: string;
+  yText: Y.Text | null;
+  awareness: Awareness | null;
   onTranslate: () => void;
-  onSave: (text: string) => Promise<void> | void;
   onRevert: () => Promise<void> | void;
+  onYTextSaveDebounced: (yText: Y.Text) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(block.text);
-  const [saving, setSaving] = useState(false);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-
-  // When the block is refreshed externally (WS), reset the local draft if we're
-  // not in the middle of editing.
-  useEffect(() => {
-    if (!editing) setDraft(block.text);
-  }, [block.text, editing]);
-
-  useEffect(() => {
-    if (editing && taRef.current) {
-      taRef.current.focus();
-      // Auto-grow
-      taRef.current.style.height = "auto";
-      taRef.current.style.height = `${taRef.current.scrollHeight}px`;
-    }
-  }, [editing]);
 
   const translation = block.translations?.[readingLang];
   const show =
@@ -247,71 +278,33 @@ function BlockView({
     canEdit &&
     !translation?.text;
 
-  const save = async () => {
-    const next = draft.trim();
-    if (!next || next === block.text) {
-      setEditing(false);
-      setDraft(block.text);
-      return;
-    }
-    setSaving(true);
-    try {
-      await onSave(next);
-      setEditing(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const cancel = () => {
-    setEditing(false);
-    setDraft(block.text);
-  };
-
-  if (editing) {
+  // When Monaco+Yjs are wired, editing is live. Provider not ready yet? Fall
+  // through to the read-only view below; the "edit" affordance won't show.
+  if (editing && yText && awareness) {
+    const estimatedLines = Math.max(2, (yText.toString().match(/\n/g)?.length ?? 0) + 2);
+    const height = Math.min(24 * estimatedLines + 18, 420);
     return (
-      <div className="group rounded-lg bg-slate-900/60 border border-indigo-700/60 p-2">
-        <div className="text-[10px] uppercase tracking-wider text-indigo-300 pb-1">
-          editing · {block.kind}{block.level ? ` H${block.level}` : ""} · auth → {readingLang}
+      <div className="group rounded-lg bg-slate-900/60 border border-indigo-700/60 p-1">
+        <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-indigo-300 px-2 py-1">
+          <span>
+            editing · {block.kind}
+            {block.level ? ` H${block.level}` : ""} · auth → {readingLang}
+          </span>
+          <button
+            onClick={() => setEditing(false)}
+            className="text-slate-400 hover:text-white"
+          >
+            done
+          </button>
         </div>
-        <textarea
-          ref={taRef}
-          value={draft}
-          disabled={saving}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            e.target.style.height = "auto";
-            e.target.style.height = `${e.target.scrollHeight}px`;
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void save();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              cancel();
-            }
-          }}
-          className="w-full min-h-[2.5em] resize-none rounded bg-slate-950 border border-slate-700 text-sm text-slate-100 px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        <MonacoBlockEditor
+          yText={yText}
+          awareness={awareness}
+          height={height}
+          onSaveDebounced={() => onYTextSaveDebounced(yText)}
         />
-        <div className="flex items-center justify-between pt-1.5 text-[11px]">
-          <span className="text-slate-500">Ctrl+Enter to save · Esc to cancel</span>
-          <div className="flex gap-2">
-            <button
-              onClick={cancel}
-              disabled={saving}
-              className="text-slate-400 hover:text-white"
-            >
-              cancel
-            </button>
-            <button
-              onClick={() => void save()}
-              disabled={saving || !draft.trim()}
-              className="rounded bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white px-3 py-1"
-            >
-              {saving ? "saving…" : "save"}
-            </button>
-          </div>
+        <div className="px-2 pt-1 pb-0.5 text-[11px] text-slate-500">
+          changes sync live to peers; saved to the server ~1.5 s after you stop typing
         </div>
       </div>
     );
@@ -326,9 +319,7 @@ function BlockView({
         canEdit && "hover:bg-slate-900/40 cursor-text",
       )}
       onDoubleClick={() => {
-        if (!canEdit) return;
-        // Double-click enters edit mode and loads the original text (not the translation)
-        setDraft(block.text);
+        if (!canEdit || !yText || !awareness) return;
         setEditing(true);
       }}
     >
@@ -337,11 +328,10 @@ function BlockView({
         <div className="text-[10px] text-slate-500 mt-0.5">{show.meta}</div>
       )}
       <div className="flex items-center gap-2 mt-1 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity">
-        {canEdit && (
+        {canEdit && yText && awareness && (
           <button
             onClick={(e) => {
               e.stopPropagation();
-              setDraft(block.text);
               setEditing(true);
             }}
             className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 hover:bg-slate-700"

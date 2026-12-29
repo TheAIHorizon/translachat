@@ -392,7 +392,7 @@ function FilePicker({ onFiles }: { onFiles: (files: FileList) => void }) {
         id={id}
         type="file"
         className="hidden"
-        accept=".pdf,.docx,.html,.htm,.md,.markdown,.txt,application/pdf,text/markdown,text/plain,text/html,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        accept=".pdf,.docx,.html,.htm,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp,application/pdf,text/markdown,text/plain,text/html,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         onChange={(e) => {
           if (e.target.files?.length) {
             onFiles(e.target.files);

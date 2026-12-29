@@ -1,0 +1,13 @@
+{
+  "name": "translachat-yjs-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "y-websocket sync relay for TranslaChat collaborative editing.",
+  "type": "module",
+  "scripts": {
+    "start": "HOST=0.0.0.0 PORT=1234 YPERSISTENCE=/data/leveldb node node_modules/y-websocket/bin/server.cjs"
+  },
+  "dependencies": {
+    "y-websocket": "^2.0.4"
+  }
+}

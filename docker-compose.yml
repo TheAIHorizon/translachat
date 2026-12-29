@@ -6,11 +6,31 @@ services:
       - "8200:8200"
     environment:
       - FORGE_LOG_LEVEL=INFO
+      # Host Ollama used for image OCR via vision models.
+      - FORGE_OLLAMA_URL=${FORGE_OLLAMA_URL:-http://host.docker.internal:11434}
+      # Comma-separated list tried in order; first success wins.
+      - FORGE_OCR_MODELS=${FORGE_OCR_MODELS:-qwen3-vl:8b,deepseek-ocr:latest,granite3.2-vision:latest}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     deploy:
       resources:
         limits:
           memory: 2G
+          cpus: "1"
+
+  yjs-server:
+    build: ./yjs-server
+    image: translachat-yjs-server:latest
+    ports:
+      - "1234:1234"
+    volumes:
+      - yjsdata:/data
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
           cpus: "1"
 
   translachat:
@@ -35,6 +55,8 @@ services:
       - TRANSLACHAT_OPENAI_API_KEY=${TRANSLACHAT_OPENAI_API_KEY:-}
       # Sanctum Forge (document conversion). Reachable via the compose network.
       - TRANSLACHAT_FORGE_URL=http://sanctum-forge:8200
+      # Yjs y-websocket server (for collaborative editing). Reverse-proxied by the backend.
+      - TRANSLACHAT_YJS_WS_URL=ws://yjs-server:1234
       - TRANSLACHAT_DATABASE_URL=postgresql+psycopg://translachat:translachat@postgres:5432/translachat
       - TRANSLACHAT_STATIC_DIR=/app/static
     extra_hosts:
@@ -72,3 +94,4 @@ services:
 
 volumes:
   pgdata:
+  yjsdata:

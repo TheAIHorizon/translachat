@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     forge_enabled: bool = True
     forge_upload_timeout: float = 180.0
 
+    # Yjs CRDT relay (y-websocket server). Backend WS-proxies /yjs/* to this.
+    yjs_ws_url: str = "ws://localhost:1234"
+    yjs_enabled: bool = True
+
     # Translation call timeouts (seconds)
     translation_connect_timeout: float = 10.0
     translation_read_timeout: float = 120.0

@@ -6,9 +6,15 @@ clean markdown — they don't worry about IDs.
 """
 from __future__ import annotations
 
+import base64
 import io
 import logging
+import re
 from dataclasses import dataclass
+
+import httpx
+
+from .config import config
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +79,89 @@ def import_docx(raw: bytes) -> ImportResult:
     return ImportResult(markdown=md.strip() + "\n", backend="mammoth+html2text", metadata={})
 
 
+_OCR_PROMPT = (
+    "You are an OCR engine. Extract ALL readable text from the image and output "
+    "it as clean GitHub-flavored Markdown. Preserve structure: use # / ## for "
+    "headings, `- ` for bullets, `1. ` for numbered lists, blank lines between "
+    "paragraphs. For tables, use Markdown table syntax. Do NOT include any "
+    "commentary, preamble, apology, or closing remark. Output ONLY the "
+    "extracted markdown."
+)
+
+
+def _strip_ocr_preamble(text: str) -> str:
+    """Some OCR-tuned models (deepseek-ocr) echo the prompt before the output.
+    Trim common leaks without eating the translation itself."""
+    t = text.strip()
+    # Drop leading lines that look like prompt echoes or directives.
+    bad_prefixes = (
+        "do not include",
+        "output only",
+        "extract all",
+        "here is",
+        "the extracted",
+        "transcription:",
+    )
+    lines = t.splitlines()
+    while lines:
+        stripped = lines[0].strip().lower()
+        if not stripped:
+            lines.pop(0)
+            continue
+        if any(stripped.startswith(p) for p in bad_prefixes):
+            lines.pop(0)
+            continue
+        break
+    t = "\n".join(lines).strip()
+    # Tight leading blank lines
+    t = re.sub(r"^\s+", "", t)
+    return t
+
+
+def import_image(raw: bytes, mime: str | None, _filename: str) -> ImportResult:
+    """OCR an image using the local Ollama vision model.
+
+    Tries models from `config.ocr_models` in order; first success wins. Raises
+    if none succeed so the caller returns a 400 with a useful error.
+    """
+    b64 = base64.b64encode(raw).decode("ascii")
+    last_error: Exception | None = None
+    timeout = httpx.Timeout(connect=10.0, read=config.ocr_timeout, write=30.0, pool=60.0)
+    for model in config.ocr_models:
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.post(
+                    f"{config.ollama_url.rstrip('/')}/api/generate",
+                    json={
+                        "model": model,
+                        "prompt": _OCR_PROMPT,
+                        "images": [b64],
+                        "stream": False,
+                        "options": {"temperature": 0.0, "num_ctx": 4096},
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            content = data.get("response") or ""
+            content = _strip_ocr_preamble(content)
+            if not content.strip():
+                raise RuntimeError(f"{model} produced empty content")
+            return ImportResult(
+                markdown=content.strip() + "\n",
+                backend=f"ollama:{model}",
+                metadata={
+                    "mime": mime or "image/*",
+                    "ocr_model": model,
+                },
+            )
+        except Exception as exc:
+            logger.warning("OCR model %s failed: %s", model, exc)
+            last_error = exc
+    raise RuntimeError(
+        f"all OCR models failed ({', '.join(config.ocr_models)}): {last_error}"
+    )
+
+
 def dispatch(filename: str, mime: str | None, raw: bytes) -> ImportResult:
     ext = (filename.rsplit(".", 1)[-1] or "").lower() if "." in filename else ""
     m = (mime or "").lower()
@@ -88,6 +177,8 @@ def dispatch(filename: str, mime: str | None, raw: bytes) -> ImportResult:
         return import_pdf(raw)
     if ext == "docx" or m == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         return import_docx(raw)
+    if ext in ("png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff") or m.startswith("image/"):
+        return import_image(raw, mime, filename)
     raise ValueError(f"unsupported file type: ext={ext!r} mime={mime!r}")
 
 
@@ -97,4 +188,8 @@ SUPPORTED_IMPORT = [
     {"ext": "html", "mime": "text/html", "structure": "medium"},
     {"ext": "md", "mime": "text/markdown", "structure": "pass-through"},
     {"ext": "txt", "mime": "text/plain", "structure": "low"},
+    {"ext": "png", "mime": "image/png", "structure": "ocr-only", "ocr": "required"},
+    {"ext": "jpg", "mime": "image/jpeg", "structure": "ocr-only", "ocr": "required"},
+    {"ext": "jpeg", "mime": "image/jpeg", "structure": "ocr-only", "ocr": "required"},
+    {"ext": "webp", "mime": "image/webp", "structure": "ocr-only", "ocr": "required"},
 ]
