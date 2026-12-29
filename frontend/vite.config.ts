@@ -16,6 +16,12 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
+      "/yjs": {
+        target: "ws://127.0.0.1:1234",
+        changeOrigin: true,
+        ws: true,
+        rewrite: (p) => p.replace(/^\/yjs/, ""),
+      },
     },
   },
 });

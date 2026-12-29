@@ -6,3 +6,4 @@ pymupdf4llm==0.0.17
 mammoth==1.8.0
 html2text==2024.2.26
 markdown-it-py==3.0.0
+httpx==0.28.1
